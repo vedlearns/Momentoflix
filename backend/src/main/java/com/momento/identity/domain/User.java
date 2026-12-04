@@ -34,6 +34,14 @@ public class User {
 	@Column(name = "email", length = 320, nullable = false)
 	private String email;
 
+	/**
+ 	* Lombok's @Getter automatically generates the isEmailVerified()
+ 	* getter method for this primitive boolean field.
+ 	* No manual getter implementation is required.
+ 	*/
+	@Column(name = "email_verified", nullable = false)
+    private boolean emailVerified = false;
+
 	@Setter
 	@Column(name = "password_hash", length = 255, nullable = true)
 	private String passwordHash;
@@ -41,6 +49,11 @@ public class User {
 	@Setter
 	@Column(name = "display_name", length = 100, nullable = false)
 	private String displayName;
+
+	/** NEW: authorization role. Default USER; ADMIN only via admin module / DB. */
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false, length = 20)
+	private Role role = Role.USER;
 
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false, length = 20)
@@ -71,6 +84,10 @@ public class User {
 	
 	
 	// Business Logic
+
+	public void markEmailVerified() {
+        this.emailVerified = true;
+    }
 	
 	public void suspend()
 	{
@@ -81,4 +98,8 @@ public class User {
 	{
 		this.status=UserStatus.ACTIVE;
 	}
+
+	public boolean isActive() {
+    return this.status == UserStatus.ACTIVE;
+}
 }
