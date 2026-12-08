@@ -1,0 +1,35 @@
+
+spring:
+  application:
+    name: momento-backend
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/momento
+    username: postgres
+    password: ${POSTGRES_PASS}
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+  flyway:
+    enabled: true
+
+aws:
+  region: eu-north-1
+  s3:
+    bucket: momento-mediabucket
+
+app:
+  jwt:
+    secret: ${JWT_SECRET}
+    expiration-ms: 360000
+    refresh-expiration-ms: 2592000000
+
+  social:
+    google:
+      client-ids: "${GOOGLE_WEB_CLIENT_ID:placeholder-web},${GOOGLE_ANDROID_CLIENT_ID:placeholder-android},${GOOGLE_IOS_CLIENT_ID:placeholder-ios}"
+
+    apple:
+      client-ids: "${APPLE_SERVICE_ID:placeholder-apple-web},${APPLE_BUNDLE_ID:placeholder-apple-ios}"
+

@@ -1,0 +1,23 @@
+# Build output
+target/
+
+# IntelliJ IDEA
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+application-local.yml
+
+# Logs and OS files
+*.log
+logs/
+.DS_Store
+Thumbs.db
+
+# Local AWS credentials
+.aws/
