@@ -70,6 +70,18 @@ public class Share {
         this.permission = permission;
         this.expiresAt = expiresAt;
     }
+    public ShareStatus getStatus() {
+
+        if (revokedAt != null) {
+            return ShareStatus.REVOKED;
+        }
+
+        if (expiresAt != null && !expiresAt.isAfter(Instant.now())) {
+            return ShareStatus.EXPIRED;
+        }
+
+        return ShareStatus.ACTIVE;
+    }
 
     public void updatePermission(SharePermission permission) {
         if (permission == null) {
