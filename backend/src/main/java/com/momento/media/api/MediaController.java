@@ -2,10 +2,9 @@ package com.momento.media.api;
 
 import com.momento.media.api.request.CompleteUploadRequest;
 import com.momento.media.api.request.InitiateUploadRequest;
-import com.momento.media.api.response.MediaDetailsResponse;
-import com.momento.media.api.response.MediaDownloadResponse;
-import com.momento.media.api.response.MediaResponse;
-import com.momento.media.api.response.UploadResponse;
+import com.momento.media.api.request.MediaLibraryQuery;
+import com.momento.media.api.response.*;
+import com.momento.media.application.FavouriteService;
 import com.momento.media.application.MediaService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -31,6 +30,7 @@ import java.util.UUID;
 public class MediaController {
 
     private final MediaService mediaService;
+    private final FavouriteService favouriteService;
 
     @PostMapping("/upload/initiate")
     @Operation(summary = "Initiate a media upload")
@@ -66,6 +66,8 @@ public class MediaController {
     @Operation(summary = "Get authenticated user's media library")
     public ResponseEntity<Page<MediaResponse>> getMediaLibrary(
             Authentication authentication,
+            @ModelAttribute
+            MediaLibraryQuery query,
             @PageableDefault(
                     size = 20,
                     sort = "createdAt",
@@ -76,6 +78,7 @@ public class MediaController {
         return ResponseEntity.ok(
                 mediaService.getMediaLibrary(
                         authentication.getName(),
+                        query,
                         pageable
                 )
         );
@@ -116,4 +119,71 @@ public class MediaController {
         mediaService.deleteMedia(authentication.getName(),mediaId);
         return ResponseEntity.noContent().build();
     }
+    @GetMapping("/recent")
+    @Operation(summary = "Get recently uploaded media")
+    public ResponseEntity<Page<MediaResponse>> getRecentlyUploaded(
+            Authentication authentication,
+            @PageableDefault(
+                    size = 20,
+                    sort = "createdAt",
+                    direction = Sort.Direction.DESC
+            )
+            Pageable pageable
+    ){
+        return ResponseEntity.ok(mediaService.getRecentlyUploaded(
+                authentication.getName(),
+                pageable
+        ));
+    }
+    @GetMapping("/favourites")
+    @Operation(summary = "Get authenticated user's favourite media")
+    public ResponseEntity<Page<FavouriteResponse>> getFavourites(
+            Authentication authentication,
+
+            @PageableDefault(
+                    size = 20,
+                    sort = "createdAt",
+                    direction = Sort.Direction.DESC
+            )
+            Pageable pageable
+    ) {
+        return ResponseEntity.ok(
+                favouriteService.getFavourites(
+                        authentication.getName(),
+                        pageable
+                )
+        );
+    }
+
+    @PostMapping("/{mediaId}/favourite")
+    @Operation(summary = "Add media to favourites")
+    public ResponseEntity<Void> addFavourite(
+            Authentication authentication,
+            @PathVariable UUID mediaId
+    ) {
+        favouriteService.addFavourite(authentication.getName(), mediaId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @DeleteMapping("/{mediaId}/favourite")
+    @Operation(summary = "Remove media from favourites")
+    public ResponseEntity<Void> removeFavourite(
+            Authentication authentication,
+            @PathVariable UUID mediaId
+    ) {
+        favouriteService.removeFavourite(authentication.getName(), mediaId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/{mediaId}/favourite/status")
+    @Operation(summary = "Check whether media is favourited")
+    public ResponseEntity<Boolean> isFavourite(
+            Authentication authentication,
+            @PathVariable UUID mediaId
+    ) {
+        return ResponseEntity.ok(
+                favouriteService.isFavourite(authentication.getName(), mediaId)
+        );
+    }
+
 }

@@ -5,24 +5,27 @@ import com.momento.identity.domain.entity.User;
 import com.momento.identity.domain.repository.UserRepository;
 import com.momento.media.api.request.CompleteUploadRequest;
 import com.momento.media.api.request.InitiateUploadRequest;
+import com.momento.media.api.request.MediaLibraryQuery;
 import com.momento.media.api.response.MediaDetailsResponse;
+import com.momento.media.api.response.MediaDownloadResponse;
+import com.momento.media.api.response.MediaResponse;
 import com.momento.media.api.response.UploadResponse;
 import com.momento.media.domain.MediaItem;
 import com.momento.media.domain.MediaStatus;
 import com.momento.media.domain.MediaType;
 import com.momento.media.infrastructure.MediaItemRepository;
 import com.momento.media.infrastructure.S3StorageService;
+import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.momento.media.api.response.MediaResponse;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
-import com.momento.media.api.response.MediaDownloadResponse;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -111,29 +114,31 @@ public class MediaServiceImpl implements MediaService {
 
         mediaItem.setStatus(MediaStatus.READY);
 
-        return toDetailsResponse(mediaItemRepository.save(mediaItem));
+        MediaItem savedMedia = mediaItemRepository.save(mediaItem);
+
+        return toDetailsResponse(savedMedia);
     }
+
     @Override
     @Transactional(readOnly = true)
     public Page<MediaResponse> getMediaLibrary(
             String authenticatedEmail,
+            MediaLibraryQuery query,
             Pageable pageable
     ) {
         User user = findUser(authenticatedEmail);
 
-        Pageable sortedPageable = PageRequest.of(
-                pageable.getPageNumber(),
-                pageable.getPageSize(),
-                Sort.by(
-                        Sort.Direction.DESC,
-                        "createdAt"
-                )
-        );
+        Specification<MediaItem> specification =
+                buildMediaLibrarySpecification(
+                        user.getId(),
+                        query
+                );
 
         return mediaItemRepository
-                .findByUser_Id(user.getId(), sortedPageable)
+                .findAll(specification, pageable)
                 .map(this::toMediaResponse);
     }
+
     @Override
     @Transactional(readOnly = true)
     public MediaDetailsResponse getMediaDetails(
@@ -141,11 +146,29 @@ public class MediaServiceImpl implements MediaService {
             UUID mediaId
     ) {
         User user = findUser(authenticatedEmail);
-        MediaItem mediaItem = mediaItemRepository.findByIdAndUser_Id(mediaId, user.getId()).orElseThrow(
-                () -> new ResourceNotFoundException("Media not found")
-        );
+
+        MediaItem mediaItem = mediaItemRepository
+                .findByIdAndUser_Id(mediaId, user.getId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Media not found"
+                ));
+
         return toDetailsResponse(mediaItem);
     }
+    @Override
+    @Transactional(readOnly = true)
+    public Page<MediaResponse> getRecentlyUploaded(
+            String authenticatedEmail,
+            Pageable pageable
+    ){
+        User user = findUser(authenticatedEmail);
+        return mediaItemRepository.findByUser_IdAndStatus(
+                user.getId(),
+                MediaStatus.READY,
+                pageable
+        ).map(this::toMediaResponse);
+    }
+
     @Override
     @Transactional(readOnly = true)
     public MediaDownloadResponse generateDownloadUrl(
@@ -175,26 +198,133 @@ public class MediaServiceImpl implements MediaService {
                 Instant.now().plusSeconds(600)
         );
     }
+
     @Override
     @Transactional
     public void deleteMedia(
             String authenticatedEmail,
             UUID mediaId
-    ){
-        User user =  findUser(authenticatedEmail);
-        MediaItem mediaItem = mediaItemRepository.findByIdAndUser_Id(mediaId, user.getId()).orElseThrow(
-                () -> new ResourceNotFoundException("Media not found")
-        );
+    ) {
+        User user = findUser(authenticatedEmail);
+
+        MediaItem mediaItem = mediaItemRepository
+                .findByIdAndUser_Id(mediaId, user.getId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Media not found"
+                ));
+
         storageService.deleteObject(mediaItem.getS3Key());
         mediaItemRepository.delete(mediaItem);
     }
 
+    private Specification<MediaItem> buildMediaLibrarySpecification(
+            UUID userId,
+            MediaLibraryQuery query
+    ) {
+        return (root, criteriaQuery, criteriaBuilder) -> {
+
+            List<Predicate> predicates = new ArrayList<>();
+
+            // Sirf authenticated user ka media
+            predicates.add(
+                    criteriaBuilder.equal(
+                            root.get("user").get("id"),
+                            userId
+                    )
+            );
+
+            // Sirf successfully uploaded media
+            predicates.add(
+                    criteriaBuilder.equal(
+                            root.get("status"),
+                            MediaStatus.READY
+                    )
+            );
+
+            // Filename search
+            if (query.search() != null
+                    && !query.search().isBlank()) {
+
+                predicates.add(
+                        criteriaBuilder.like(
+                                criteriaBuilder.lower(
+                                        root.get("fileName")
+                                ),
+                                "%"
+                                        + query.search()
+                                        .trim()
+                                        .toLowerCase()
+                                        + "%"
+                        )
+                );
+            }
+
+            // IMAGE ya VIDEO filter
+            if (query.mediaType() != null) {
+                predicates.add(
+                        criteriaBuilder.equal(
+                                root.get("mediaType"),
+                                query.mediaType()
+                        )
+                );
+            }
+
+            // Starting upload date
+            if (query.fromDate() != null) {
+                predicates.add(
+                        criteriaBuilder.greaterThanOrEqualTo(
+                                root.<java.time.LocalDateTime>
+                                        get("createdAt"),
+                                query.fromDate()
+                        )
+                );
+            }
+
+            // Ending upload date
+            if (query.toDate() != null) {
+                predicates.add(
+                        criteriaBuilder.lessThanOrEqualTo(
+                                root.<java.time.LocalDateTime>
+                                        get("createdAt"),
+                                query.toDate()
+                        )
+                );
+            }
+
+            // Minimum file size
+            if (query.minSize() != null) {
+                predicates.add(
+                        criteriaBuilder.greaterThanOrEqualTo(
+                                root.<Long>get("fileSize"),
+                                query.minSize()
+                        )
+                );
+            }
+
+            // Maximum file size
+            if (query.maxSize() != null) {
+                predicates.add(
+                        criteriaBuilder.lessThanOrEqualTo(
+                                root.<Long>get("fileSize"),
+                                query.maxSize()
+                        )
+                );
+            }
+
+            return criteriaBuilder.and(
+                    predicates.toArray(new Predicate[0])
+            );
+        };
+    }
+
     private User findUser(String authenticatedEmail) {
-        return userRepository.findByEmailIgnoreCase(
-                authenticatedEmail.trim()
-        ).orElseThrow(() -> new ResourceNotFoundException(
-                "Authenticated user not found"
-        ));
+        return userRepository
+                .findByEmailIgnoreCase(
+                        authenticatedEmail.trim()
+                )
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Authenticated user not found"
+                ));
     }
 
     private void validateFile(InitiateUploadRequest request) {
@@ -204,7 +334,8 @@ public class MediaServiceImpl implements MediaService {
             );
         }
 
-        String contentType = request.contentType().toLowerCase();
+        String contentType =
+                request.contentType().toLowerCase();
 
         boolean validImage =
                 request.mediaType() == MediaType.IMAGE
@@ -221,18 +352,26 @@ public class MediaServiceImpl implements MediaService {
         }
     }
 
-    private String buildS3Key(UUID userId, String fileName) {
+    private String buildS3Key(
+            UUID userId,
+            String fileName
+    ) {
         String safeFileName = fileName.replaceAll(
                 "[^a-zA-Z0-9._-]",
                 "_"
         );
 
-        return "media/" + userId + "/"
-                + UUID.randomUUID() + "-"
+        return "media/"
+                + userId
+                + "/"
+                + UUID.randomUUID()
+                + "-"
                 + safeFileName;
     }
 
-    private MediaDetailsResponse toDetailsResponse(MediaItem mediaItem) {
+    private MediaDetailsResponse toDetailsResponse(
+            MediaItem mediaItem
+    ) {
         return new MediaDetailsResponse(
                 mediaItem.getId(),
                 mediaItem.getFileName(),
@@ -245,7 +384,10 @@ public class MediaServiceImpl implements MediaService {
                 mediaItem.getUpdatedAt()
         );
     }
-    private MediaResponse toMediaResponse(MediaItem mediaItem) {
+
+    private MediaResponse toMediaResponse(
+            MediaItem mediaItem
+    ) {
         return new MediaResponse(
                 mediaItem.getId(),
                 mediaItem.getFileName(),
